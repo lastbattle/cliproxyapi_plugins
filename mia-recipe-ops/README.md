@@ -46,6 +46,11 @@ Idle kept prompts can occupy pool rows. They are reusable cache and can be evict
 - [`verify-cancellation.py`](verify-cancellation.py): opt-in live check through CLIProxyAPI for plain chat, streaming chat and streaming Responses requests.
 - [`clock-limits.md`](clock-limits.md): CPU/GPU clock-cap setup, boot persistence, verification and rollback.
 - [`wifi-recovery.md`](wifi-recovery.md): unlimited Wi-Fi retries and a saved-profile reconnect timer on both nodes, with installation, verification and rollback.
+- [`kernel-cve-patching.md`](kernel-cve-patching.md): review and deployment requirements for [ashhart/CVE-patch](https://github.com/ashhart/CVE-patch), including Secure Boot and NVIDIA driver compatibility.
+
+### Kernel CVE patching
+
+[ashhart/CVE-patch](https://github.com/ashhart/CVE-patch) carries an upstream backport for CVE-2026-98432. The reviewed revision's two code changes match the upstream Linux fix. It builds a custom kernel; it is **not a livepatch**. On these two nodes, Secure Boot and precompiled NVIDIA modules block its unsigned automatic installation. Reviewed patch files are staged on each node, but **no kernel patch has been applied or installed**, and no reboot was performed. See [kernel-cve-patching.md](kernel-cve-patching.md) for the pinned revision, deployment prerequisites and post-reboot verification method. Reboots require an explicit operator instruction.
 
 ## Install on the head node
 
