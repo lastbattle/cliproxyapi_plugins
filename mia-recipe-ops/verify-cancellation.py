@@ -6,6 +6,7 @@ import concurrent.futures
 import http.client
 import json
 import os
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -17,6 +18,7 @@ def main():
     parser.add_argument('--proxy', default='http://127.0.0.1:8317')
     parser.add_argument('--backend-model', default='GLM-5.3-Flash-EXL3')
     parser.add_argument('--proxy-model', default='glm-5.3-flash-exl3')
+    parser.add_argument('--check-admission', action='store_true', help='Also verify ten-total native admission and queued disconnects')
     args = parser.parse_args()
     key = os.environ.get('CPA_API_KEY')
     if not key:
@@ -28,7 +30,20 @@ def main():
 
     def health():
         with urllib.request.urlopen(backend + '/health', timeout=5) as response:
-            return json.load(response)
+            state = json.load(response)
+        if state.get('status') == 'ok':
+            with urllib.request.urlopen(backend + '/metrics', timeout=5) as response:
+                metrics = response.read().decode()
+            def gauge(name):
+                match = re.search(r'^tensorfold:' + name + r' ([0-9]+)$', metrics, re.M)
+                if not match:
+                    raise RuntimeError('Native live metric missing: ' + name)
+                return int(match.group(1))
+            running, waiting = gauge('requests_running'), gauge('requests_waiting')
+            # Native running excludes waiting; the legacy count includes it.
+            state.update(native=True, requests_running=running + waiting,
+                         streams={'decoding': running}, multi_prefill={})
+        return state
 
     def wait_for(predicate, timeout):
         deadline = time.monotonic() + timeout
@@ -42,8 +57,20 @@ def main():
         body = {'model': args.backend_model, 'messages': [{'role': 'user', 'content':
                 f'Connection check {number}. List integers continuously.'}],
                 'stream': True, 'max_tokens': 32768, 'ignore_eos': True}
-        return urllib.request.urlopen(urllib.request.Request(backend + '/v1/chat/completions',
-                                      json.dumps(body).encode(), {'Content-Type': 'application/json'}), timeout=30)
+        response = urllib.request.urlopen(urllib.request.Request(backend + '/v1/chat/completions',
+                                          json.dumps(body).encode(), {'Content-Type': 'application/json'}), timeout=90)
+        try:
+            while True:
+                line = response.readline()
+                if not line or line.strip() == b'data: [DONE]':
+                    raise RuntimeError('Synthetic stream ended before producing content')
+                if line.startswith(b'data: '):
+                    packet = json.loads(line[6:])
+                    if any(choice.get('delta', {}).get('content') for choice in packet.get('choices', [])):
+                        return response  # each held stream has actually entered decode
+        except BaseException:
+            response.close()
+            raise
 
     if health()['requests_running']:
         print('SKIP: existing user traffic; no synthetic requests started')
@@ -63,6 +90,36 @@ def main():
         state = wait_for(lambda h: h['streams']['decoding'] == 4, 15)
         if state['streams']['decoding'] != 4:
             raise RuntimeError('Four decoding lanes did not become active')
+        if args.check_admission:
+            if not state.get('native'):
+                raise RuntimeError('--check-admission requires the native ten-total profile')
+            target = urllib.parse.urlsplit(backend)
+            connection_class = http.client.HTTPSConnection if target.scheme == 'https' else http.client.HTTPConnection
+            queued = []
+            body = json.dumps({'model': args.backend_model, 'messages': [{'role': 'user', 'content': 'Reply OK'}], 'max_tokens': 8})
+            try:
+                for _ in range(6):
+                    connection = connection_class(target.hostname, target.port, timeout=10)
+                    queued.append(connection)
+                    connection.request('POST', target.path.rstrip('/') + '/v1/chat/completions', body, {'Content-Type': 'application/json'})
+                state = wait_for(lambda h: h['requests_running'] == 10, 15)
+                if state['requests_running'] != 10:
+                    raise RuntimeError('Six requests did not queue beside four active streams')
+                overflow = connection_class(target.hostname, target.port, timeout=10)
+                try:
+                    overflow.request('POST', target.path.rstrip('/') + '/v1/chat/completions', body, {'Content-Type': 'application/json'})
+                    response = overflow.getresponse()
+                    if response.status != 429:
+                        raise RuntimeError(f'Expected 429 above ten total requests; got {response.status}')
+                finally:
+                    overflow.close()
+            finally:
+                for connection in queued:
+                    connection.close()
+            state = wait_for(lambda h: h['requests_running'] == 4, 15)
+            if state['requests_running'] != 4:
+                raise RuntimeError('Disconnected native queued requests were not removed')
+            print('PASS native admission: four active + six waiting, overflow 429, queued disconnects removed', flush=True)
         for path, streaming in (('/v1/chat/completions', False), ('/v1/chat/completions', True), ('/v1/responses', True)):
             before = health()['multi_prefill'].copy()
             text = 'Cancellation verification: reply exactly OK'
@@ -87,7 +144,8 @@ def main():
                 raise RuntimeError(f'{path} cancellation did not remove queued work with four lanes still active')
             if state['multi_prefill'] != before:
                 raise RuntimeError('Additional GPU prefill chunks ran; concurrent user traffic can invalidate this check')
-            print(f'PASS {path} stream={streaming}: upstream removed in {time.monotonic()-start:.2f}s; no added GPU prefill', flush=True)
+            evidence = 'four active lanes retained' if state.get('native') else 'no added GPU prefill'
+            print(f'PASS {path} stream={streaming}: upstream removed in {time.monotonic()-start:.2f}s; {evidence}', flush=True)
     finally:
         for response in streams:
             response.close()

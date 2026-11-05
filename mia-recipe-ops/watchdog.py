@@ -4,6 +4,7 @@
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -50,14 +51,39 @@ def live_metrics(metrics):
     return tuple(sorted(line for line in metrics.splitlines() if line.startswith(METRIC_PREFIX)))
 
 
+def metric_value(metrics, name):
+    match = re.search(r"^tensorfold:" + re.escape(name) + r" ([0-9.eE+\-]+)$", metrics, re.M)
+    return float(match.group(1)) if match else None
+
+
+def normalize_health(health, metrics, stats=None):
+    if health.get("status") == "ok":
+        running = metric_value(metrics, "requests_running")
+        if running is None:
+            raise RuntimeError("native engine missing requests_running metric")
+        result = dict(health, ok=True, requests_running=running, native=True)
+        result["native_progress"] = {"generated": metric_value(metrics, "generation_tokens_running")}
+        if stats is not None:
+            for key in ("fill_prompt_tokens", "fill_tokens_left", "fill_run", "generation_tokens_running"):
+                result["native_progress"][key] = stats.get(key)
+            result["native_prefilling"] = bool(stats.get("fill_unknown") or stats.get("fill_tokens_left", 0))
+        else:
+            result["native_prefilling"] = True  # no trustworthy phase signal: allow long prefills
+        return result
+    if not health.get("ok") or "requests_running" not in health:
+        raise RuntimeError("health not OK or incompatible schema")
+    return health
+
+
 def signature(health, metrics):
     group = health.get("multi_prefill", {})
     return (health.get("requests_total"), health.get("completion_tokens_total"),
             health.get("requests_running"), json.dumps(health.get("streams", {}), sort_keys=True),
-            group.get("chunks"), group.get("rows"), live_metrics(metrics))
+            group.get("chunks"), group.get("rows"), live_metrics(metrics),
+            json.dumps(health.get("native_progress", {}), sort_keys=True))
 
 
-def diagnose(reason):
+def diagnose(reason, quick=False):
     directory = ROOT / "recovery" / (time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + str(os.getpid()))
     directory.mkdir(parents=True, mode=0o700)
     (directory / "reason.txt").write_text(reason + "\n")
@@ -82,13 +108,13 @@ def diagnose(reason):
     }
     for path in ("/health", "/metrics"):
         try:
-            output = get(path, 3)
+            output = get(path, 1 if quick else 3)
         except Exception as exc:
             output = str(exc)
         (directory / (path[1:] + ".txt")).write_text(output)
     # Opt in only after verifying the image installs a nonfatal SIGUSR1 handler.
     # Some images terminate on this signal; worker handlers can also be overwritten.
-    if STACK_SIGNAL:
+    if STACK_SIGNAL and not quick:
         for number in range(2):
             signal = ["docker", "kill", "--signal=USR1", CONTAINER]
             for name, command in (("head", signal), ("worker", remote(signal))):
@@ -97,8 +123,11 @@ def diagnose(reason):
             time.sleep(3)
     logs = ["docker", "logs", "--tail", "2000", CONTAINER]
     commands.update({"head-container.log": logs, "worker-container.log": remote(logs)})
+    if quick:
+        commands = {name: command for name, command in commands.items()
+                    if name in ("head-memory.txt", "worker-memory.txt", "head-container.log", "worker-container.log")}
     for name, command in commands.items():
-        rc, output = run(command, 18)
+        rc, output = run(command, 1 if quick else 18)
         (directory / name).write_text(f"rc={rc}\n{output}")
     return str(directory)
 
@@ -119,7 +148,7 @@ class Progress:
         # Completion totals only advance when requests finish. Without a live metric,
         # fail open on the elapsed-progress check rather than kill healthy long replies.
         streams = health.get("streams", {})
-        filling = streams.get("prefilling", 0) + streams.get("filling", 0)
+        filling = streams.get("prefilling", 0) + streams.get("filling", 0) or health.get("native_prefilling", False)
         limit = PREFILL_LIMIT if filling else DECODE_LIMIT
         if health.get("iteration_s", 0) >= ITERATION_LIMIT:
             return f"single scheduler iteration stalled >={ITERATION_LIMIT:g}s", age
@@ -155,8 +184,13 @@ def main():
                 if rc or output.strip() != "true":
                     raise RuntimeError("rank not running: " + output.strip())
             health, metrics = json.loads(get("/health")), get("/metrics")
-            if not health.get("ok") or "requests_running" not in health:
-                raise RuntimeError("health not OK or incompatible schema; adapt this overlay to the recipe")
+            stats = None
+            if health.get("status") == "ok":
+                try:
+                    stats = json.loads(get("/stats", 3))
+                except (urllib.error.URLError, ValueError):
+                    pass  # dashboard may be disabled; use conservative prefill timeout
+            health = normalize_health(health, metrics, stats)
             reason, age = progress.observe(health, metrics, now) if PROGRESS_ENABLED else (None, 0)
             if PROGRESS_ENABLED and health["requests_running"] and not live_metrics(metrics):
                 logging.warning("Live metric missing; elapsed-progress recovery disabled for this sample")
@@ -191,7 +225,7 @@ if __name__ == "__main__":
     if not WORKER or WORKER.startswith("-"):
         sys.exit("Set MIA_WORKER to the worker's key-authenticated SSH target")
     ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if "--capture-only" in sys.argv:
-        print(diagnose("manual capture; no recovery requested"))
+    if "--capture-only" in sys.argv or "--capture-quick" in sys.argv:
+        print(diagnose("capture before recovery; no recovery requested", "--capture-quick" in sys.argv))
     else:
         sys.exit(main())
