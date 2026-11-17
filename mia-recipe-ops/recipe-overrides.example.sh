@@ -1,14 +1,23 @@
 # Merge these settings into the Mia recipe's existing scripts/local.sh.
 # Do not replace that file: it can contain network settings and a private HF_TOKEN.
-# Observed profile: two 128 GB DGX Sparks, Mia main 3fd60df, TensorFold v0.6.0.
-CONTEXT=786432
-PARALLEL=4
+# Verified 2026-11-17 UTC: two DGX Sparks, Mia bf5f945, TensorFold v0.6.0.
+CONTEXT=548000
+PARALLEL=3
 MAX_TOKENS=32768
-MEMORY_RESERVE_GIB=21
-KV_POOL_GIB=8
+MEMORY_RESERVE_GIB=15
+KV_POOL_GIB=9
 MAX_QUEUED=6
 export TF_GLM_KEPT_BYTES_GIB=2
-export TF_GLM_KEEP_PER_CHAT=2
+export TF_GLM_KEEP_PER_CHAT=1
+MULTI_PREFILL=0
+PREFIX_WAIT=1
+SPILL_GIB=64
+SPILL_TURNS=2
+SPILL_QUOTA=0.25
+SPILL_RELEASE_MIB=4096
+SPILL_MIN_TOKENS=8192
+SPILL_MIN_FREE_GIB=50
+SSE_KEEPALIVE_S=15
 export TF_GLM_EFFORT_TAIL=1
 export TF_GLM_LOOP_GUARD=1
 export TF_GLM_MULTI_WATCHDOG_S=180

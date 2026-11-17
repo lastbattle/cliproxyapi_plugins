@@ -1,80 +1,43 @@
 # Mia recipe operations for two DGX Sparks
 
-A reusable operations overlay for [MiaAI-Lab's native GLM recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104) and its [legacy Python recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold): bounded admission, coordinated recovery, progress monitoring, and diagnostics captured before recovery. It runs beside the recipe on the head node. It is **not a CLIProxyAPI native plugin** and does not change inference code.
+Operations overlay for [MiaAI-Lab’s Python TensorFold recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold): bounded admission, coordinated recovery, progress monitoring and diagnostics before recovery. This is a host-side package, not a CLIProxyAPI native plugin.
 
-## Native 1104 profile
+## Current deployment
 
-The deployed native recipe is [MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104](https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104), pinned to `138123c6f7f7ad6563382fec7b7af8d7e8825ebe`. See the [compatibility map](migration-1104.md) and [native configuration example](recipe-native-1104.example.sh).
+Verified on 2026-11-17 UTC: Python recipe `bf5f94523a8251029cedae86bf61f8ce37fac218`, TensorFold v0.6.0, image `sha256:99fe7496d7002fd8f2ca3b1beb0aa07513835cd09989ca657b65875d60f69956`, recipe patch hash `789e8f3bdfa2`. Hardware: **two DGX Sparks with 128 GB unified memory each**. The model remains `GLM-5.3-Flash-EXL3` on port 8888. Both ranks use container `glm53-flash-tf`, supervised by `glm53-exl3.service`.
 
-Keep four streams, 786,432 context tokens, 32,768 maximum reply tokens, the existing Ablit weights and API route. Remove the custom 15 GiB reserve, 8 GiB extra KV cap and 2 GiB kept-state cap. Native defaults provide a **12 GiB reserve**, shared paged FP8 KV, automatic prompt-cache budgeting and no pinned host cache. The old Python bytes-per-token estimate below does not describe the native pool.
+The separate [native 1104 README](native-1104/README.md) preserves its configuration and validation notes. The native recipe is not currently deployed.
 
-The native admission setting is `--max-inflight 10`: four execution lanes and up to ten model-using HTTP requests total, rather than an independent six-slot waiting limit. `--loop-guard` replaces the old environment flag. Unsupported Python effort-tail, kept-states-per-chat and scheduler-watchdog variables are omitted.
+## Current Python configuration profile
 
-The external watchdog supports both health schemas. Native progress comes from live generation/KV metrics and `/stats` prefill progress (enabled with `--dashboard`), with a conservative 1,800-second prefill allowance. This GLM backend reports `fill_unknown` rather than precise chunk counters; see the [visibility limits](migration-1104.md#native-watchdog-visibility). It retains idle completion probes and diagnostics before recovery; Python iteration checks have no native equivalent. Keep `MIA_STACK_SIGNAL=0` for native images.
+Merge [recipe-overrides.example.sh](recipe-overrides.example.sh) into the existing private recipe configuration. These are deployment settings and an external supervisor; all model-engine patches remain upstream Mia's. The earlier 21 GiB reserve / four-stream example is superseded by this profile.
 
-Measured startup: **14.03 GiB shared KV (2,360,832 rows)** and about **0.45 GiB automatic prompt cache** per rank. Four completely full windows do not fit in that shared pool, and roughly 100k-token states exceed the automatic retained-state budget. See [live validation](migration-1104.md#live-deployment-validation-2026-11-05-utc) for query, queue, memory and temperature results.
-
-### Validated settings and load results
-
-Validated on 2026-11-05 UTC with TensorFold native **1.1.9**. These are measurements from the deployed two-node profile, not guarantees for a different model or startup memory budget.
-
-| Setting | Deployed value |
+| Setting | Current value |
 | --- | --- |
-| Active streams / total admitted requests | 4 / 10; six can wait when all four lanes are occupied |
-| Context / default maximum reply | 786,432 / 32,768 tokens |
-| Reserve | Native default 12 GiB; custom 15 GiB override removed |
-| Shared KV per rank | 14.03 GiB, 4,611 pages × 512 rows = 2,360,832 rows; old 8 GiB extra cap removed |
-| Retained prompt cache per rank | Automatic, 488,222,464 bytes (~0.45 GiB); old 2 GiB cap removed |
-| Pinned host cache | Disabled |
-| API / container / systemd unit | Port 8888 / `glm53-spark` / `glm53-exl3.service` |
-
-Four concurrent 90,027-token prompts all returned their requested answers in **62–274 seconds**. A 45,017-token prompt completed in **24.09 seconds**; four short parallel queries and an end-to-end CLIProxyAPI completion also passed. Admission, six queued-client disconnects, and cancellation through chat, streaming chat and streaming Responses passed. No OOM, NVIDIA/Xid, fabric or engine errors were found, and neither rank nor the supervisor restarted during validation.
-
-| Measurement during the load check | Head | Worker |
-| --- | ---: | ---: |
-| Peak GPU temperature | 87°C | 84°C |
-| Minimum available host RAM | 11.77 GiB | 12.86 GiB |
-| GPU temperature after load | ~71°C | ~69°C |
-| Swap used | <1 MiB | <1 MiB |
-
-The head runs hot during sustained prefill. These checks do not establish day-long stability or four simultaneous full-window capacity. Four full windows need 3,145,728 rows, more than the measured shared pool. The automatic retained-state budget also refuses roughly 100k-token states that require about 856–880 MiB, so those states may need another prefill.
-
-Stage the runtime with `render-service.py --container glm53-spark` and the new recipe directory. Keep the existing systemd unit name if other host services order against it. Before starting, install the bounded memory-guard capture hook:
-
-```bash
-python3 mia-recipe-ops/install-native-memguard-hook.py \
-  --recipe-dir "$HOME/GLM-5.3-Flash-DGX-Sparks-1104" \
-  --watchdog "$HOME/glm1104-ops/watchdog.py"
-```
-
-The hook gives quick evidence capture at most eight seconds before the built-in low-memory stop. The external watchdog detects stopped ranks and lets systemd restart both. Recheck this small launcher modification after upstream updates. Host clock caps and Wi-Fi recovery remain independent; this migration requires no host reboot.
-
-## Legacy Python configuration profile
-
-Recipe baseline: Mia `main` commit [`3fd60dfc836fab0f1ed0fd4f0afaf2a1d62b2aab`](https://github.com/MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold/tree/3fd60dfc836fab0f1ed0fd4f0afaf2a1d62b2aab). TensorFold `v0.6.0`, recipe patch hash `e66c657a433d`. Hardware profile: **two DGX Sparks with 128 GB unified memory each**. These are deployment settings and an external supervisor; all model-engine patches remain upstream Mia's.
-
-| Setting or behavior | Stock recipe at this revision | Example profile / overlay |
-| --- | --- | --- |
-| Active concurrency | 4 with DFlash2, TP=2 | 4 with DFlash2, TP=2 |
-| Per-request prompt + reply window | 1,048,576 tokens with FP8 KV; startup can reduce it to fit | 786,432 tokens |
-| Default reply limit | 32,768 tokens | 32,768 tokens |
-| Host memory reserve | 14.5 GiB at 4 streams / 32-row verify window | 21 GiB |
-| Extra shared pool budget, `KV_POOL_GIB` | Up to 12.5 GiB per rank, subject to startup memory | Up to 8 GiB per rank |
-| Waiting requests, `MAX_QUEUED` | Unset: unbounded queue | 6 waiting, beyond 4 active; further arrivals receive 429 + Retry-After |
-| Kept-state byte cap | Disabled (`TF_GLM_KEPT_BYTES_GIB=0`) | 2 GiB |
-| Own turn-boundary states per chat | Unlimited (`TF_GLM_KEEP_PER_CHAT=0`) | 2; shared states are accounted separately |
-| Effort line at prompt tail | Opt-in, disabled | `TF_GLM_EFFORT_TAIL=1` |
-| Loop guard | Available in the recipe | Explicitly opted in: `TF_GLM_LOOP_GUARD=1` |
-| Native per-step watchdog | Stack report after 300 s; exit disabled | Report after 180 s and exit enabled |
-| External recovery | Recipe provides start/stop and foreground mode | systemd supervises the external watchdog and restarts both ranks |
-| Evidence before external recovery | Rank logs / native stack report | Health, metrics, history, both nodes' memory/GPU/container/kernel/network state and rank logs |
-| Client disconnect cancellation | **Already stock Mia** (patch 0073 and related patches) | Retained; verify through CLIProxyAPI |
+| Active concurrency | `PARALLEL=3`, DFlash2, TP=2 |
+| Prompt + reply window | `CONTEXT=548000` |
+| Default reply limit | `MAX_TOKENS=32768` |
+| Host memory reserve | `MEMORY_RESERVE_GIB=15` |
+| Extra shared pool budget cap | `KV_POOL_GIB=9` |
+| Actual shared pool | 1,511,424 token rows per rank at measured startup |
+| Waiting requests | `MAX_QUEUED=6`; beyond the active lanes plus queue: 429 + Retry-After |
+| Retained-state byte cap outside the pool | `TF_GLM_KEPT_BYTES_GIB=2` |
+| Own turn-boundary states per conversation | `TF_GLM_KEEP_PER_CHAT=1`; shared-prefix states are separate |
+| Prefill batching | `MULTI_PREFILL=0`: one filling prompt at a time; decode can still batch three streams |
+| Shared-prefix waiting | `PREFIX_WAIT=1` |
+| Disk checkpoint cap per rank | `SPILL_GIB=64`, local SSD, 50 GiB minimum disk-free floor |
+| Disk retention | `SPILL_TURNS=2`, `SPILL_QUOTA=0.25` per conversation |
+| Spill release staging | `SPILL_RELEASE_MIB=4096`; a RAM limit, not another disk allocation |
+| Streaming heartbeat | `SSE_KEEPALIVE_S=15` |
+| Effort tail / loop guard | `TF_GLM_EFFORT_TAIL=1`, `TF_GLM_LOOP_GUARD=1` |
+| Engine per-step watchdog | Report after 180 s and exit enabled |
+| External recovery | systemd supervises the watchdog and coordinates both ranks, capturing diagnostics before recovery |
 
 This package deliberately leaves model selection, model revisions, HF credentials, networking, and quantization choices in your existing recipe configuration.
 
 ### Memory and queue limits
 
-This profile does **not guarantee that four full-size contexts fit simultaneously**. Pool size varies with startup memory and kept-state reservations. The scheduler may wait for memory even with an execution lane free.
+This profile does **not fit three completely full contexts simultaneously**: 3 × 548,000 = **1,644,000 rows**, versus the measured **1,511,424-row** pool, a **132,576-row shortfall before growth margin**. Pool size varies with startup memory and kept-state reservations. The scheduler may wait for memory even with an execution lane free.
 
 `KV_POOL_GIB` is a budget cap, not a dedicated block guaranteed to reach that size. The host reserve reduces the memory budget available at startup; it is not a separate allocation or hard runtime RAM limit. Runtime work can consume part of the reserve. These machines use unified CPU/GPU memory, so queue RAM competes with the model too.
 
@@ -84,12 +47,32 @@ Waiting requests retain their request body, token lists, connection and server/p
 
 Idle kept prompts can occupy pool rows. They are reusable cache and can be evicted for new work; an almost-full pool alone is not proof of an OOM or a deadlock.
 
+Raising the extra cap from 8 to 9 GiB did not enlarge the actual pool in this combined change: reducing context from 786,432 to 548,000 reduced the baseline allocation, while spill staging also consumes memory. The measured pool changed from 1,605,632 to 1,511,424 rows. Always verify `/health.pool_tokens`, rather than interpreting the cap as an allocation.
+
+### Memory first, SSD second, then prefill
+
+For a drafted request, the scheduler finds the longest compatible prefix retained in memory. It checks disk for a complete compatible checkpoint **longer than that memory hit**; when both ranks have it and pool placement succeeds, it restores that checkpoint. It then computes the remaining prompt suffix. A full memory hit therefore does not read the SSD. Changes to tokenized prefixes, reasoning settings or model/runtime compatibility can prevent reuse.
+
+The KV pool holds token-dependent rows for active streams and retained prefixes. `TF_GLM_KEPT_BYTES_GIB` limits additional retained-state memory outside that pool (recurrent state and DFlash2 window copies). SSD spill is a separate tier, written on both nodes. On unified-memory hardware, pinned staging competes with model and host RAM. The 4 GiB release cap bounds rows held while waiting for disk writes; it is not necessarily allocated or occupied in full at idle.
+
+Disk spill mitigates repeated computation after eviction; it does not increase active GPU token capacity. Admission already checks prompt placement plus limited growth headroom, but does **not** reserve every request's full reply budget. If all active streams cannot grow, the scheduler can return the youngest replayable stream to the queue. There is no configuration-only guarantee against active replay.
+
+`MULTI_PREFILL=0` disables grouping several prompts into one prefill chunk. Other admitted prompts can still be labelled prefilling while they wait. Continuous serial prefill can remain hot; it is not a thermal duty-cycle limit. `PREFIX_WAIT=1` avoids duplicate work for eligible shared-prefix checkpoints, not arbitrary unrelated prompts.
+
+The multi-stream spill tier writes eligible checkpoints when kept (minimum 8,192 tokens). It retains two disk turns per conversation and one own in-memory turn; shared-prefix checkpoints are separate. Changing concurrency can change the disk-cache compatibility namespace. After switching among one, three and four streams, allow fresh checkpoints to be built rather than assuming old ones will restore.
+
+### Reading PREFILL and cache counters
+
+Read `/health.streams.prefilling` / `filling`, `decoding` and `requests_running` for the current engine state. In sparkDash, `prefillActive` identifies activity; the displayed prefill throughput can retain the last measured rate while idle. A rate alone does not mean prefill is active. A follow-up agent/tool request may prefill a new suffix immediately after the previous answer; that is not proof the whole prompt was evicted.
+
+Useful cumulative counters are `cached_tokens_total`, `kept_bytes`, `pool_free_tokens`, and `spill.loaded`, `loaded_tokens`, `disk_hits`, `write_failed`, `load_failed`, `crc_failed`, `release_dropped` and `pending`. Compare snapshots around a request. A memory hit is not a disk restore; only increasing disk-load counters establishes the latter. Background checkpoint writes are not prefill.
+
 ## Files
 
-- [`recipe-native-1104.example.sh`](recipe-native-1104.example.sh): the current native profile, with obsolete memory overrides removed.
+- [`recipe-native-1104.example.sh`](recipe-native-1104.example.sh): the archived native profile; see [native notes](native-1104/README.md).
 - [`migration-1104.md`](migration-1104.md): pinned revisions, configuration conflicts, measured capacity, validation results, watchdog visibility and rollback.
 - [`install-native-memguard-hook.py`](install-native-memguard-hook.py): installs the bounded diagnostic capture before the native TP2 memory guard stops both ranks.
-- [`recipe-overrides.example.sh`](recipe-overrides.example.sh): the legacy Python profile; do not copy its memory knobs into the native recipe.
+- [`recipe-overrides.example.sh`](recipe-overrides.example.sh): the current Python profile; do not copy its memory knobs into the native recipe.
 - [`watchdog.py`](watchdog.py): Python standard-library supervisor; configurable API, model, SSH worker, container, metric and time limits.
 - [`supervise.sh`](supervise.sh): runs the recipe's coordinated `start.sh restart`, then the watchdog.
 - [`render-service.py`](render-service.py): stages a systemd service and runtime files without modifying or restarting a deployment.
@@ -106,13 +89,13 @@ Idle kept prompts can occupy pool rows. They are reusable cache and can be evict
 
 Requirements: Linux/systemd, Python 3.10+, Bash, Docker access for the service account, `nvidia-smi`, `journalctl`, `ss`, and key-based noninteractive SSH from the head to the worker. The service account needs permission to read kernel/service logs for complete diagnostics. API health, metrics and completion probes assume a trusted local TensorFold endpoint without API authentication; adapt the HTTP helper if your recipe requires authentication.
 
-1. Keep the Mia checkout intact and retain its working network/model settings. Merge `recipe-native-1104.example.sh` into `scripts/local.sh` for native 1104, or use the legacy example for the Python recipe; do not overwrite an existing file containing credentials. Retain `WORKER`, `FABRIC_PEER`, model selection and tokens privately. Changing a recipe setting requires a coordinated restart.
+1. Keep the Mia checkout intact and retain its working network/model settings. Merge `recipe-overrides.example.sh` into `scripts/local.sh` for the current Python recipe; do not overwrite an existing file containing credentials. Retain `WORKER`, `FABRIC_PEER`, model selection and tokens privately. Changing a recipe setting requires a coordinated restart. The archived native profile has separate requirements in [native-1104/README.md](native-1104/README.md).
 2. On the head, stage runtime files as the account that runs the recipe. Substitute your actual checkout path and worker SSH address:
 
    ```bash
    python3 mia-recipe-ops/render-service.py \
-     --recipe-dir "$HOME/GLM-5.3-Flash-DGX-Sparks-1104" \
-     --container glm53-spark \
+     --recipe-dir "$HOME/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold" \
+     --container glm53-flash-tf \
      --worker user@192.0.2.2 \
      --output-dir "$HOME/.local/share/mia-recipe-ops"
    ```

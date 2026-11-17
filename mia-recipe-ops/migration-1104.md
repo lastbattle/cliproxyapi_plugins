@@ -1,5 +1,7 @@
 # Compatibility map for the 1104 native recipe
 
+> The native deployment was rolled back on 2026-11-06 UTC. The saved Python recipe, image, service and configuration were restored. Native recipe notes now live in [native-1104/README.md](native-1104/README.md); the following migration results are historical.
+
 Source comparison on 2026-11-04, before any live migration:
 
 - Current Python recipe: `GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold`, deployed commit `bf5f94523a8251029cedae86bf61f8ce37fac218`.
