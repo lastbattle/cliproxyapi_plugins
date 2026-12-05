@@ -1,6 +1,33 @@
-> Rolled back on 2026-11-06 UTC to the previous Python recipe. Long-session cache eviction and repeated ~125-second client cancellations persisted, including after increasing the native prompt cache to 4 GiB with an 8 GiB reserve. The measurements below describe the initial native validation, not the current deployment.
+# Native 1104 recipe
 
-# Native 1104 recipe (not currently deployed)
+Current deployment, 2026-12-05: [Mia's recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104) at `6c55c20da31a02d6d381a268fa42f8a9ebe0c5d2`, TensorFold native **1.3.0** (`81de26f649677aa72ae0034d4af6e010cd947038` plus 16 recipe patches). Image `tensorfold-glm53-spark:748a4e4e3e89` runs as `glm53-spark` on both nodes. The existing Ablit checkpoint is reused.
+
+| Setting | Current value |
+| --- | --- |
+| Context / active streams / default reply | 548,000 / 3 / 32,768 tokens |
+| Admission | `--max-inflight 9`: three active plus six waiting |
+| Quantization / drafter | FP8 shared paged KV, q8 dense and head, DFlash2 |
+| Reserve / prompt cache | Native defaults: 6.5 GiB / 5 GiB per rank, cache first |
+| Shared KV pool | 3,213 pages × 512 = 1,645,056 rows, 10.66 GiB per rank |
+| Disk checkpoint tier | Disabled: pinned native 1.3.0 refuses GLM learned conversations; old Python SSD checkpoints are incompatible and removed |
+| API | Port 8888, served model `GLM-5.3-Flash-EXL3` |
+| Recovery | `glm53-exl3.service`, coordinated restart, bounded diagnostics before recovery, retries without systemd's start-limit lockout |
+
+The pool covers three configured full windows on paper (3 × 548,000 = 1,644,000 rows); this is capacity accounting, not a full-window stability guarantee. The in-memory prompt cache remains finite and can evict older sessions. Python spill, kept-state, prefix-wait and multi-prefill settings do not transfer to this engine. Native prefill scheduling uses upstream defaults.
+
+Runtime checkout: `/home/random/GLM-5.3-Flash-DGX-Sparks-1104-20261205`; supervisor: `/home/random/glm1104-ops-20261205`. The watchdog gives requests with no generated tokens the conservative 1,800-second prefill allowance when native 1.3.0 omits the older fill-phase fields. Known decoding retains the 240-second stall limit. It does not send Python stack signals to native.
+
+CLIProxyAPI's GLM provider uses `http://127.0.0.1:18888/v1` on the Mac. LaunchAgent `com.lotie.glm-api-ssh-tunnel` maintains an SSH local forward to the head's loopback port 8888. This works around the proxy process's direct-LAN `no route to host` failure; it does not change the public API route or model aliases. CPU/GPU caps and Wi-Fi recovery remain independent.
+
+spark-attic remains installed on both hosts; this launch does not enable a carveout source or borrow its memory. No driver update or host reboot was required.
+
+Use [the current native configuration example](recipe-overrides.example.sh). The following sections preserve the earlier evaluation and rollback history; their settings and measurements are not the current profile.
+
+---
+
+> Previous evaluation: rolled back on 2026-11-06 UTC to the Python recipe. Long-session cache eviction and repeated ~125-second client cancellations persisted, including after increasing the native prompt cache to 4 GiB with an 8 GiB reserve.
+
+## Previous native 1.1.9 evaluation
 
 The evaluated native recipe is [MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104](https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104), pinned to `138123c6f7f7ad6563382fec7b7af8d7e8825ebe`. See the [compatibility map](../migration-1104.md) and [native configuration example](../recipe-native-1104.example.sh).
 

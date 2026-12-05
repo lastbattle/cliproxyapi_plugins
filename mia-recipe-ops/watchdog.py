@@ -66,7 +66,14 @@ def normalize_health(health, metrics, stats=None):
         if stats is not None:
             for key in ("fill_prompt_tokens", "fill_tokens_left", "fill_run", "generation_tokens_running"):
                 result["native_progress"][key] = stats.get(key)
-            result["native_prefilling"] = bool(stats.get("fill_unknown") or stats.get("fill_tokens_left", 0))
+            if "fill_unknown" in stats or "fill_tokens_left" in stats:
+                result["native_prefilling"] = bool(stats.get("fill_unknown") or stats.get("fill_tokens_left", 0))
+            else:
+                # Native 1.3.0 omits the old fill fields, and GLM can report zero
+                # prefill throughput until the prompt finishes. No generated
+                # tokens is an unknown/prefill phase, not measured decoding.
+                generated = stats.get("generation_tokens_running") or metric_value(metrics, "generation_tokens_running")
+                result["native_prefilling"] = bool(stats.get("prefill_tokens_per_second", 0)) or not generated
         else:
             result["native_prefilling"] = True  # no trustworthy phase signal: allow long prefills
         return result

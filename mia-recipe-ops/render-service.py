@@ -69,8 +69,7 @@ Description=Mia TensorFold supervised two-DGX-Spark cluster
 Wants=network-online.target
 After=network-online.target docker.service
 Requires=docker.service
-StartLimitIntervalSec=1800
-StartLimitBurst=3
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
