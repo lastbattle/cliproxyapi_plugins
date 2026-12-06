@@ -17,11 +17,28 @@ The pool covers three configured full windows on paper (3 × 548,000 = 1,644,000
 
 Runtime checkout: `/home/random/GLM-5.3-Flash-DGX-Sparks-1104-20261205`; supervisor: `/home/random/glm1104-ops-20261205`. The watchdog gives requests with no generated tokens the conservative 1,800-second prefill allowance when native 1.3.0 omits the older fill-phase fields. Known decoding retains the 240-second stall limit. It does not send Python stack signals to native.
 
-CLIProxyAPI's GLM provider uses `http://127.0.0.1:18888/v1` on the Mac. LaunchAgent `com.lotie.glm-api-ssh-tunnel` maintains an SSH local forward to the head's loopback port 8888. This works around the proxy process's direct-LAN `no route to host` failure; it does not change the public API route or model aliases. CPU/GPU caps and Wi-Fi recovery remain independent.
+CLIProxyAPI's GLM provider connects directly to the head at `http://192.168.0.8:8888/v1`. CPU/GPU caps and Wi-Fi recovery are configured separately.
 
 spark-attic remains installed on both hosts; this launch does not enable a carveout source or borrow its memory. No driver update or host reboot was required.
 
-Use [the current native configuration example](recipe-overrides.example.sh). The following sections preserve the earlier evaluation and rollback history; their settings and measurements are not the current profile.
+Use [the current native configuration example](recipe-overrides.example.sh).
+
+## Keep streaming responses open during long prefills
+
+For streaming `/v1/responses` through Cloudflare, configure CLIProxyAPI 8.1.15 to send SSE keepalives every 15 seconds and disable server response compression. In testing, gzip delayed delivery of the keepalives until prefill finished. Merge these settings into the existing configuration sections.
+
+```yaml
+server:
+  response-compression:
+    enabled: false
+requests:
+  streaming:
+    keepalive-seconds: 15
+```
+
+After reloading the config, send a streaming request with an uncached prompt through the public endpoint. Check that `response.created` arrives promptly, `: keep-alive` comments arrive during prefill, and `response.completed` arrives once GLM finishes.
+
+For failures near 125 seconds, correlate the CLIProxyAPI request and the Cloudflare tunnel logs with the GX10 activity. HTTP 499 records a downstream cancellation. The client and Cloudflare are both possible sources, so check for a Cloudflare 524 or a client timeout before changing a timeout setting. [Cloudflare 524 documentation](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/)
 
 ---
 
