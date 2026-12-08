@@ -1,0 +1,20 @@
+[Unit]
+Description=Mia adaptive CPU, GPU, and PCIe power governor
+Requires=glm53-exl3.service
+After=glm53-exl3.service network-online.target
+PartOf=glm53-exl3.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+RuntimeDirectory=mia-power-governor
+RuntimeDirectoryMode=0755
+EnvironmentFile=/etc/mia-power-governor.env
+ExecStart=/usr/bin/python3 /usr/local/sbin/mia-power-governor --api http://127.0.0.1:8888 --worker=${MIA_POWER_WORKER} --ssh-user=${MIA_POWER_SSH_USER} --poll-seconds 1 --hold-seconds 15 --idle-after-seconds 15 --status-file /run/mia-power-governor/status.json watch
+ExecStop=/usr/bin/python3 /usr/local/sbin/mia-power-governor --worker=${MIA_POWER_WORKER} --ssh-user=${MIA_POWER_SSH_USER} restore
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

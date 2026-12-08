@@ -1,0 +1,5 @@
+WORKER_USER ALL=(root) NOPASSWD: /usr/local/sbin/mia-power-governor apply --state idle
+WORKER_USER ALL=(root) NOPASSWD: /usr/local/sbin/mia-power-governor apply --state serving
+WORKER_USER ALL=(root) NOPASSWD: /usr/local/sbin/mia-power-governor apply --state prefill
+WORKER_USER ALL=(root) NOPASSWD: /usr/local/sbin/mia-power-governor snapshot
+WORKER_USER ALL=(root) NOPASSWD: /usr/local/sbin/mia-power-governor restore
