@@ -1,18 +1,18 @@
 # Mia recipe operations for two DGX Sparks
 
-Operations overlay for [MiaAI-Lab’s Python TensorFold recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-EXL3-2x-DGX-Sparks-TensorFold): bounded admission, coordinated recovery, progress monitoring and diagnostics before recovery. This is a host-side package, not a CLIProxyAPI native plugin.
+Operations overlay for Mia AI's TensorFold recipes on two DGX Sparks: supervised startup, bounded admission, coordinated recovery, progress monitoring, diagnostics and adaptive host clocks. The current deployment uses [the native 1104 recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104), while the earlier Python recipe profile remains documented for reference. This is a host-side package, not a CLIProxyAPI native plugin.
 
 ## Current deployment
 
-Verified on 2026-11-17 UTC: Python recipe `bf5f94523a8251029cedae86bf61f8ce37fac218`, TensorFold v0.6.0, image `sha256:99fe7496d7002fd8f2ca3b1beb0aa07513835cd09989ca657b65875d60f69956`, recipe patch hash `789e8f3bdfa2`. Hardware: **two DGX Sparks with 128 GB unified memory each**. The model remains `GLM-5.3-Flash-EXL3` on port 8888. Both ranks use container `glm53-flash-tf`, supervised by `glm53-exl3.service`.
+The native 1104 deployment was verified on 2026-12-05 UTC: recipe `6c55c20da31a02d6d381a268fa42f8a9ebe0c5d2`, TensorFold native **1.3.0**, image `tensorfold-glm53-spark:748a4e4e3e89`, and recipe patches through native engine `81de26f649677aa72ae0034d4af6e010cd947038`. Hardware: **two DGX Sparks with 128 GB unified memory each**. The model remains `GLM-5.3-Flash-EXL3` on port 8888. Both ranks use container `glm53-spark`, supervised by `glm53-exl3.service`.
 
-The separate [native 1104 README](native-1104/README.md) preserves its configuration and validation notes. The native recipe is not currently deployed.
+The adaptive power governor was added on 2026-12-08 UTC. `mia-power-governor.service` follows native TensorFold health and metrics, applies idle, serving and prefill CPU, GPU and PCIe ASPM profiles, and coordinates both nodes. Deployment account names, worker addresses, SSH identity, and private paths are placeholders in this repository; the installed environment file remains host-private. The earlier Python deployment used container `glm53-flash-tf`, TensorFold v0.6.0 and the legacy profile below.
 
-## Current Python configuration profile
+## Legacy Python configuration profile
 
 Merge [recipe-overrides.example.sh](recipe-overrides.example.sh) into the existing private recipe configuration. These are deployment settings and an external supervisor; all model-engine patches remain upstream Mia's. The earlier 21 GiB reserve / four-stream example is superseded by this profile.
 
-| Setting | Current value |
+| Setting | Legacy value |
 | --- | --- |
 | Active concurrency | `PARALLEL=3`, DFlash2, TP=2 |
 | Prompt + reply window | `CONTEXT=548000` |
@@ -72,12 +72,15 @@ Useful cumulative counters are `cached_tokens_total`, `kept_bytes`, `pool_free_t
 - [`recipe-native-1104.example.sh`](recipe-native-1104.example.sh): the archived native profile; see [native notes](native-1104/README.md).
 - [`migration-1104.md`](migration-1104.md): pinned revisions, configuration conflicts, measured capacity, validation results, watchdog visibility and rollback.
 - [`install-native-memguard-hook.py`](install-native-memguard-hook.py): installs the bounded diagnostic capture before the native TP2 memory guard stops both ranks.
-- [`recipe-overrides.example.sh`](recipe-overrides.example.sh): the current Python profile; do not copy its memory knobs into the native recipe.
+- [`recipe-overrides.example.sh`](recipe-overrides.example.sh): the legacy Python profile; do not copy its memory knobs into the native recipe.
 - [`watchdog.py`](watchdog.py): Python standard-library supervisor; configurable API, model, SSH worker, container, metric and time limits.
 - [`supervise.sh`](supervise.sh): runs the recipe's coordinated `start.sh restart`, then the watchdog.
 - [`render-service.py`](render-service.py): stages a systemd service and runtime files without modifying or restarting a deployment.
 - [`verify-cancellation.py`](verify-cancellation.py): opt-in live check through CLIProxyAPI for plain chat, streaming chat and streaming Responses requests.
-- [`clock-limits.md`](clock-limits.md): CPU/GPU clock-cap setup, boot persistence, verification and rollback.
+- [`native-1104/README.md`](native-1104/README.md): current native 1.3.0 settings, deployment paths, load results and host safeguards.
+- [`clock-limits.md`](clock-limits.md): static CPU/GPU caps, dynamic idle/serving/prefill profiles, boot persistence, verification and rollback.
+- [`power-governor/README.md`](power-governor/README.md): deployable adaptive controller, probe, systemd assets, worker sudo template, installation and transition evidence.
+- [`power-governor/OPERATOR-HANDOFF.md`](power-governor/OPERATOR-HANDOFF.md): AI/operator resume context, state-selection precedence, validation checklist and safety constraints.
 - [`wifi-recovery.md`](wifi-recovery.md): unlimited Wi-Fi retries and a saved-profile reconnect timer on both nodes, with installation, verification and rollback.
 - [`kernel-cve-patching.md`](kernel-cve-patching.md): review and deployment requirements for [ashhart/CVE-patch](https://github.com/ashhart/CVE-patch), including Secure Boot and NVIDIA driver compatibility.
 
@@ -85,11 +88,11 @@ Useful cumulative counters are `cached_tokens_total`, `kept_bytes`, `pool_free_t
 
 [ashhart/CVE-patch](https://github.com/ashhart/CVE-patch) carries an upstream backport for CVE-2026-98432. The reviewed revision's two code changes match the upstream Linux fix. It builds a custom kernel; it is **not a livepatch**. On these two nodes, Secure Boot and precompiled NVIDIA modules block its unsigned automatic installation. Reviewed patch files are staged on each node, but **no kernel patch has been applied or installed**, and no reboot was performed. See [kernel-cve-patching.md](kernel-cve-patching.md) for the pinned revision, deployment prerequisites and post-reboot verification method. Reboots require an explicit operator instruction.
 
-## Install on the head node
+## Install the legacy Python supervisor
 
 Requirements: Linux/systemd, Python 3.10+, Bash, Docker access for the service account, `nvidia-smi`, `journalctl`, `ss`, and key-based noninteractive SSH from the head to the worker. The service account needs permission to read kernel/service logs for complete diagnostics. API health, metrics and completion probes assume a trusted local TensorFold endpoint without API authentication; adapt the HTTP helper if your recipe requires authentication.
 
-1. Keep the Mia checkout intact and retain its working network/model settings. Merge `recipe-overrides.example.sh` into `scripts/local.sh` for the current Python recipe; do not overwrite an existing file containing credentials. Retain `WORKER`, `FABRIC_PEER`, model selection and tokens privately. Changing a recipe setting requires a coordinated restart. The archived native profile has separate requirements in [native-1104/README.md](native-1104/README.md).
+1. Keep the Mia checkout intact and retain its working network/model settings. Merge `recipe-overrides.example.sh` into `scripts/local.sh` for the legacy Python recipe; do not overwrite an existing file containing credentials. Retain `WORKER`, `FABRIC_PEER`, model selection and tokens privately. Changing a recipe setting requires a coordinated restart. The current native profile has separate requirements in [native-1104/README.md](native-1104/README.md).
 2. On the head, stage runtime files as the account that runs the recipe. Substitute your actual checkout path and worker SSH address:
 
    ```bash

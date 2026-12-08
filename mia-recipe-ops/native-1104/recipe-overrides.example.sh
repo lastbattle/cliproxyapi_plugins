@@ -1,8 +1,10 @@
 # Native recipe: MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104
 # Current profile: 2026-12-05, recipe 6c55c20, TensorFold native 1.3.0.
 # Copy to its scripts/local.sh; cached paths must contain regular, resolved files.
-WORKER=random@192.168.100.11
-FABRIC_PEER=192.168.100.11
+# Set WORKER_SSH_TARGET and FABRIC_PEER_ADDRESS in the private recipe environment.
+WORKER_SSH_TARGET=${WORKER_SSH_TARGET:?Set WORKER_SSH_TARGET to WORKER_USER@WORKER_ADDRESS}
+WORKER=${WORKER_SSH_TARGET}
+FABRIC_PEER=${FABRIC_PEER_ADDRESS:?Set FABRIC_PEER_ADDRESS to the worker fabric address}
 PORT=8888
 SERVED_NAME=GLM-5.3-Flash-EXL3
 MODEL_SOURCE=local
@@ -10,8 +12,8 @@ MODEL_SOURCE=local
 ABLIT=0
 MODEL_ID=Mia-AiLab/GLM-5.3-Flash-EXL3-4bpw-TensorFold-Ablit
 MODEL_REVISION=57edefd2f5d9b371c8345883304d5af68b52fa24
-MODEL_DIR=/home/random/.cache/glm1104-local/model-ablit
-DFLASH2_DIR=/home/random/.cache/glm1104-local/dflash2
+MODEL_DIR=${HOME}/.cache/glm1104-local/model-ablit
+DFLASH2_DIR=${HOME}/.cache/glm1104-local/dflash2
 WORKER_WEIGHTS=check
 CONTEXT=548000
 CONTEXT_RETRY=0

@@ -12,12 +12,13 @@ Current deployment, 2026-12-05: [Mia's recipe](https://github.com/MiaAI-Lab/GLM-
 | Disk checkpoint tier | Disabled: pinned native 1.3.0 refuses GLM learned conversations; old Python SSD checkpoints are incompatible and removed |
 | API | Port 8888, served model `GLM-5.3-Flash-EXL3` |
 | Recovery | `glm53-exl3.service`, coordinated restart, bounded diagnostics before recovery, retries without systemd's start-limit lockout |
+| Power governor | `mia-power-governor.service`, idle/serving/prefill CPU, GPU and PCIe ASPM profiles coordinated across both nodes |
 
 The pool covers three configured full windows on paper (3 × 548,000 = 1,644,000 rows); this is capacity accounting, not a full-window stability guarantee. The in-memory prompt cache remains finite and can evict older sessions. Python spill, kept-state, prefix-wait and multi-prefill settings do not transfer to this engine. Native prefill scheduling uses upstream defaults.
 
-Runtime checkout: `/home/random/GLM-5.3-Flash-DGX-Sparks-1104-20261205`; supervisor: `/home/random/glm1104-ops-20261205`. The watchdog gives requests with no generated tokens the conservative 1,800-second prefill allowance when native 1.3.0 omits the older fill-phase fields. Known decoding retains the 240-second stall limit. It does not send Python stack signals to native.
+Runtime checkout and supervisor paths live under the recipe service account's home directory and are intentionally not recorded in this repository. The watchdog gives requests with no generated tokens the conservative 1,800-second prefill allowance when native 1.3.0 omits the older fill-phase fields. Known decoding retains the 240-second stall limit. It does not send Python stack signals to native.
 
-CLIProxyAPI's GLM provider connects directly to the head at `http://192.168.0.8:8888/v1`. CPU/GPU caps and Wi-Fi recovery are configured separately.
+CLIProxyAPI's GLM provider connects directly to the head at `http://192.168.0.8:8888/v1`. The adaptive governor applies the static 2,808 MHz CPU ceiling and 2,200 MHz GPU ceiling during serving and prefill, then lowers clocks while idle. Wi-Fi recovery remains a separate host service.
 
 spark-attic remains installed on both hosts; this launch does not enable a carveout source or borrow its memory. No driver update or host reboot was required.
 
@@ -89,7 +90,9 @@ python3 mia-recipe-ops/install-native-memguard-hook.py \
   --watchdog "$HOME/glm1104-ops/watchdog.py"
 ```
 
-The hook gives quick evidence capture at most eight seconds before the built-in low-memory stop. The external watchdog detects stopped ranks and lets systemd restart both. Recheck this small launcher modification after upstream updates. Host clock caps and Wi-Fi recovery remain independent; this migration requires no host reboot.
+The hook gives quick evidence capture at most eight seconds before the built-in low-memory stop. The external watchdog detects stopped ranks and lets systemd restart both. Recheck this small launcher modification after upstream updates.
+
+The power governor is wired to this recipe through `/etc/systemd/system/glm53-exl3.service.d/power-governor.conf`. That drop-in adds `Wants=mia-power-governor.service`. The governor reads the native API at `127.0.0.1:8888`, applies profiles on the head and worker, and stops with `glm53-exl3.service`. Its worker SSH target and SSH account come from a private environment file, while repository templates use placeholders. Host clock caps, Wi-Fi recovery and the recipe migration remain separate operations; installing the governor requires no host reboot. See the [power governor bundle](../power-governor/README.md) and [operator handoff](../power-governor/OPERATOR-HANDOFF.md) for installation and resume procedures.
 
 
 Shared tools and host safeguards remain in [mia-recipe-ops](../README.md).

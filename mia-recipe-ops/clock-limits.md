@@ -1,6 +1,6 @@
 # CPU and GPU clock limits on two DGX Sparks
 
-Set CPU and GPU clock limits on each node, independently of the Mia recipe and its memory/context settings.
+Set static CPU and GPU ceilings on each node independently of the Mia recipe. The optional dynamic governor reads native TensorFold health and metrics and coordinates the same ceilings across both nodes.
 
 | Control | Setting on each node |
 | --- | --- |
@@ -21,6 +21,47 @@ sudo nvidia-smi -lgc 0,2200
 ```
 
 These commands alone reset on reboot. The persistent configuration below reapplies them through equivalent CPU sysfs controls and the same GPU command. Before adapting to another host, inspect its existing frequency services so an older cap does not overwrite the new one.
+
+## Dynamic clock profiles
+
+The deployable controller, probe, systemd unit, sudoers rule, and engine drop-in are in [`power-governor/`](power-governor/README.md). The adaptive governor keeps the same ceilings during engine work while lowering CPU and GPU clocks when the engine has no active requests. It reads the TensorFold health and metrics endpoints once per second and applies profiles to both Spark nodes.
+
+| State | CPU governor and ceiling | GPU graphics-clock range | PCIe ASPM |
+| --- | --- | --- | --- |
+| Idle | `schedutil`, 1,378 MHz | 800 MHz fixed | `powersave` |
+| Serving / decode | `schedutil`, 2,808 MHz | 0–2,200 MHz | `performance` |
+| Prefill | `performance`, 2,808 MHz | 0–2,200 MHz | `performance` |
+
+The serving and prefill profiles inherit the prior CPU and GPU caps exactly. The idle profile is lower than both ceilings. A GPU lower bound of zero leaves NVML free to select its idle clock within the upper bound.
+
+The controller classifies prefill from `tensorfold:requests_running`, `tensorfold:filling_prompt_tokens_left`, `/health.live.prefill_tokens_per_second`, admission state and waiting work. Decode is identified by `tensorfold:generation_tokens_running` and `/health.live.decode_tokens_per_second`. Health polling and dashboard traffic do not count as model activity. The governor holds the last serving profile for 15 seconds after genuine engine activity ends before returning to idle.
+
+Install the root-owned service beside the native 1104 supervisor, `glm53-exl3.service`. The bundled templates keep deployment identities out of the repository. Install `sudoers-mia-power-governor.example` on the worker after replacing `WORKER_USER`, and install `mia-power-governor.env.example` as `/etc/mia-power-governor.env` on the head with the worker target and SSH account. The helper and sudoers rule permit only the three profile applications, snapshot and restore. The controller does not replace the recipe watchdog or modify TensorFold.
+
+The engine drop-in at `/etc/systemd/system/glm53-exl3.service.d/power-governor.conf` contains `Wants=mia-power-governor.service`. The governor unit also requires `glm53-exl3.service`, starts after it, and uses `PartOf=glm53-exl3.service` so the two services stop together.
+
+```bash
+sudo systemctl enable --now mia-power-governor.service
+systemctl status mia-power-governor.service --no-pager
+cat /run/mia-power-governor/status.json
+```
+
+Run the profile test on both nodes before enabling live mode:
+
+```bash
+sudo /usr/local/sbin/mia-power-governor \
+  --worker WORKER_USER@WORKER_ADDRESS --ssh-user SSH_ACCOUNT \
+  test-states --settle-seconds 4 \
+  --report-file /var/log/mia-power-governor/test-states.json
+```
+
+The test applies idle, serving and prefill, samples CPU frequencies, GPU clocks and power, ASPM policy, and then returns to the state classified from the live engine. To exercise real engine transitions, run the companion probe while the service watches `/metrics`:
+
+```bash
+python3 live_probe.py --rows 1500 --max-tokens 64
+```
+
+Stopping `mia-power-governor.service` restores NVIDIA's CPU governor and ceiling, resets GPU clock locks, and restores the default PCIe ASPM policy on both nodes. The static boot services remain available as the host-level fallback.
 
 ## Persistent configuration
 
@@ -47,7 +88,7 @@ Create `/etc/systemd/system/gx10-thermal-throttle.service` (`0644`):
 [Unit]
 Description=Cap GX10 CPU frequency at 2.808 GHz for thermal control
 After=systemd-modules-load.service nv-cpu-governor.service
-Before=mia-recipe.service
+Before=deepseek-dspark.service glm53-exl3.service
 
 [Service]
 Type=oneshot
@@ -66,7 +107,7 @@ Create `/etc/systemd/system/glm-gpu-clock-cap.service` (`0644`):
 [Unit]
 Description=Cap NVIDIA GPU graphics clocks at 2200 MHz
 After=systemd-modules-load.service nvidia-persistenced.service
-Before=mia-recipe.service
+Before=glm53-exl3.service
 
 [Service]
 Type=oneshot
