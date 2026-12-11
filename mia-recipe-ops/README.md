@@ -1,8 +1,12 @@
 # Mia recipe operations for two DGX Sparks
 
-Operations overlay for Mia AI's TensorFold recipes on two DGX Sparks: supervised startup, bounded admission, coordinated recovery, progress monitoring, diagnostics and adaptive host clocks. The current deployment uses [the native 1104 recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104), while the earlier Python recipe profile remains documented for reference. This is a host-side package, not a CLIProxyAPI native plugin.
+Operations overlay for Mia AI's TensorFold recipes on two DGX Sparks: supervised startup, bounded admission, coordinated recovery, progress monitoring, diagnostics and adaptive host clocks. The current deployment uses [the native 1210 recipe](native-1210/README.md). This is a host-side package, not a CLIProxyAPI native plugin.
 
 ## Current deployment
+
+Release 1210 serves four active streams with a 548,000-token context limit. See the [1210 deployment notes](native-1210/README.md) for the verified settings and health checks.
+
+## Previous native 1104 deployment
 
 The native 1104 deployment was verified on 2026-12-05 UTC: recipe `6c55c20da31a02d6d381a268fa42f8a9ebe0c5d2`, TensorFold native **1.3.0**, image `tensorfold-glm53-spark:748a4e4e3e89`, and recipe patches through native engine `81de26f649677aa72ae0034d4af6e010cd947038`. Hardware: **two DGX Sparks with 128 GB unified memory each**. The model remains `GLM-5.3-Flash-EXL3` on port 8888. Both ranks use container `glm53-spark`, supervised by `glm53-exl3.service`.
 
@@ -77,7 +81,8 @@ Useful cumulative counters are `cached_tokens_total`, `kept_bytes`, `pool_free_t
 - [`supervise.sh`](supervise.sh): runs the recipe's coordinated `start.sh restart`, then the watchdog.
 - [`render-service.py`](render-service.py): stages a systemd service and runtime files without modifying or restarting a deployment.
 - [`verify-cancellation.py`](verify-cancellation.py): opt-in live check through CLIProxyAPI for plain chat, streaming chat and streaming Responses requests.
-- [`native-1104/README.md`](native-1104/README.md): current native 1.3.0 settings, deployment paths, load results and host safeguards.
+- [`native-1210/README.md`](native-1210/README.md) covers the current deployment.
+- [`native-1104/README.md`](native-1104/README.md) records the prior deployment and its load results.
 - [`clock-limits.md`](clock-limits.md): static CPU/GPU caps, dynamic idle/serving/prefill profiles, boot persistence, verification and rollback.
 - [`power-governor/README.md`](power-governor/README.md): deployable adaptive controller, probe, systemd assets, worker sudo template, installation and transition evidence.
 - [`power-governor/OPERATOR-HANDOFF.md`](power-governor/OPERATOR-HANDOFF.md): AI/operator resume context, state-selection precedence, validation checklist and safety constraints.
@@ -92,7 +97,7 @@ Useful cumulative counters are `cached_tokens_total`, `kept_bytes`, `pool_free_t
 
 Requirements: Linux/systemd, Python 3.10+, Bash, Docker access for the service account, `nvidia-smi`, `journalctl`, `ss`, and key-based noninteractive SSH from the head to the worker. The service account needs permission to read kernel/service logs for complete diagnostics. API health, metrics and completion probes assume a trusted local TensorFold endpoint without API authentication; adapt the HTTP helper if your recipe requires authentication.
 
-1. Keep the Mia checkout intact and retain its working network/model settings. Merge `recipe-overrides.example.sh` into `scripts/local.sh` for the legacy Python recipe; do not overwrite an existing file containing credentials. Retain `WORKER`, `FABRIC_PEER`, model selection and tokens privately. Changing a recipe setting requires a coordinated restart. The current native profile has separate requirements in [native-1104/README.md](native-1104/README.md).
+1. Keep the Mia checkout intact and retain its working network/model settings. Merge `recipe-overrides.example.sh` into `scripts/local.sh` for the legacy Python recipe; do not overwrite an existing file containing credentials. Retain `WORKER`, `FABRIC_PEER`, model selection and tokens privately. Changing a recipe setting requires a coordinated restart. See the [current native deployment](native-1210/README.md) for the 1210 settings.
 2. On the head, stage runtime files as the account that runs the recipe. Substitute your actual checkout path and worker SSH address:
 
    ```bash

@@ -86,7 +86,7 @@ Create `/etc/systemd/system/gx10-thermal-throttle.service` (`0644`):
 
 ```ini
 [Unit]
-Description=Cap GX10 CPU frequency at 2.808 GHz for thermal control
+Description=Cap DGX Spark CPU frequency at 2.808 GHz for thermal control
 After=systemd-modules-load.service nv-cpu-governor.service
 Before=deepseek-dspark.service glm53-exl3.service
 

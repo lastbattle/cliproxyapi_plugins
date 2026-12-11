@@ -1,6 +1,6 @@
 # Native 1104 recipe
 
-Current deployment, 2026-12-05: [Mia's recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104) at `6c55c20da31a02d6d381a268fa42f8a9ebe0c5d2`, TensorFold native **1.3.0** (`81de26f649677aa72ae0034d4af6e010cd947038` plus 16 recipe patches). Image `tensorfold-glm53-spark:748a4e4e3e89` runs as `glm53-spark` on both nodes. The existing Ablit checkpoint is reused.
+Previous deployment, 2026-12-05: [Mia's recipe](https://github.com/MiaAI-Lab/GLM-5.3-Flash-DGX-Sparks-1104) at `6c55c20da31a02d6d381a268fa42f8a9ebe0c5d2`, TensorFold native **1.3.0** (`81de26f649677aa72ae0034d4af6e010cd947038` plus 16 recipe patches). Image `tensorfold-glm53-spark:748a4e4e3e89` runs as `glm53-spark` on both nodes. The existing Ablit checkpoint is reused.
 
 | Setting | Current value |
 | --- | --- |
@@ -18,11 +18,11 @@ The pool covers three configured full windows on paper (3 × 548,000 = 1,644,000
 
 Runtime checkout and supervisor paths live under the recipe service account's home directory and are intentionally not recorded in this repository. The watchdog gives requests with no generated tokens the conservative 1,800-second prefill allowance when native 1.3.0 omits the older fill-phase fields. Known decoding retains the 240-second stall limit. It does not send Python stack signals to native.
 
-CLIProxyAPI's GLM provider connects directly to the head at `http://192.168.0.8:8888/v1`. The adaptive governor applies the static 2,808 MHz CPU ceiling and 2,200 MHz GPU ceiling during serving and prefill, then lowers clocks while idle. Wi-Fi recovery remains a separate host service.
+This deployment used `http://HEAD_ADDRESS:8888/v1` as the CLIProxyAPI provider URL. The adaptive governor applies the static 2,808 MHz CPU ceiling and 2,200 MHz GPU ceiling during serving and prefill, then lowers clocks while idle. Wi-Fi recovery remains a separate host service.
 
 spark-attic remains installed on both hosts; this launch does not enable a carveout source or borrow its memory. No driver update or host reboot was required.
 
-Use [the current native configuration example](recipe-overrides.example.sh).
+See [the configuration example for release 1104](recipe-overrides.example.sh).
 
 ## Keep streaming responses open during long prefills
 
@@ -39,7 +39,7 @@ requests:
 
 After reloading the config, send a streaming request with an uncached prompt through the public endpoint. Check that `response.created` arrives promptly, `: keep-alive` comments arrive during prefill, and `response.completed` arrives once GLM finishes.
 
-For failures near 125 seconds, correlate the CLIProxyAPI request and the Cloudflare tunnel logs with the GX10 activity. HTTP 499 records a downstream cancellation. The client and Cloudflare are both possible sources, so check for a Cloudflare 524 or a client timeout before changing a timeout setting. [Cloudflare 524 documentation](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/)
+For failures near 125 seconds, correlate the CLIProxyAPI request and the Cloudflare tunnel logs with activity on the DGX Sparks. HTTP 499 records a downstream cancellation. The client and Cloudflare are both possible sources, so check for a Cloudflare 524 or a client timeout before changing a timeout setting. [Cloudflare 524 documentation](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524/)
 
 ---
 
